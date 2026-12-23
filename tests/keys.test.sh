@@ -112,8 +112,11 @@ sends() {
   press -super -shift -alt -ctrl -right_ctrl
   : >"$work/xev.log"
   press +a -a
-  sleep 0.1
-  after=$(received_keys)
+  for _ in {1..20}; do
+    after=$(received_keys)
+    [[ -n $after ]] && break
+    sleep 0.1
+  done
   if [[ $got == "$want" && $after == "$LOCKS:"[aA] ]]; then (( ++passed )); return 0; fi
   (( ++failed ))
   printf '  FAIL  %s\n        want: %s\n        got:  %s\n        then a: %s\n' "$name" "$want" "$got" "$after"

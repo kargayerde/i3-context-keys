@@ -234,6 +234,15 @@ together "$(term "$(run nvim)")" "$(term "$(run nvim)")"
 sleep 0.5
 wins "same program in both" "$TOGETHER" 1 "${rules[@]}"
 
+echo "processes that end while they are read"
+together "while :; do env true; done" "$(term "$(run nvim)")"
+sleep 0.5
+for _ in {1..20}; do
+  got=$(context "$TOGETHER" "${rules[@]}")
+  [[ $got == *'match:     rule 1 '* ]] || break
+done
+wins "20 times in a row" "$TOGETHER" "$([[ $got == *'match:     rule 1 '* ]] && echo 1 || echo failed)" "${rules[@]}"
+
 echo "programs behind another terminal layer"
 attach "script -qfc \"$(run nvim)\" /dev/null"
 wins "program inside script (as with sudo)" "$CLIENT" 1 "${rules[@]}"

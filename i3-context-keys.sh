@@ -601,24 +601,29 @@ print_missing_optional_tools() {
 
 CTX_WINDOW='' CTX_CLASS='' CTX_INSTANCE='' CTX_TITLE='' CTX_PID=''
 CTX_CHAIN=() CTX_CMDS=() CTX_NOTES=()
-CTX_PROGRAMS_LOADED=0
+CTX_TITLE_LOADED=0 CTX_PROGRAMS_LOADED=0
 
 load_context() {
   if [[ -n ${CONTEXT_KEYS_FAKE:-} ]]; then load_fake_context; return 0; fi
-  local wm_class
+  local properties
   CTX_WINDOW=${opt_window:-$(xdotool getactivewindow 2>/dev/null)}
   if [[ ! $CTX_WINDOW =~ ^[0-9]+$ ]]; then
-    CTX_WINDOW='' CTX_PROGRAMS_LOADED=1
+    CTX_WINDOW='' CTX_TITLE_LOADED=1 CTX_PROGRAMS_LOADED=1
     CTX_NOTES+=("no focused window")
     return 0
   fi
-  wm_class=$(xprop -id "$CTX_WINDOW" -notype WM_CLASS 2>/dev/null)
-  if [[ $wm_class =~ =\ \"(([^\"\\]|\\.)*)\",\ \"(([^\"\\]|\\.)*)\" ]]; then
+  properties=$(xprop -id "$CTX_WINDOW" -notype WM_CLASS _NET_WM_PID 2>/dev/null)
+  if [[ $properties =~ WM_CLASS\ =\ \"(([^\"\\]|\\.)*)\",\ \"(([^\"\\]|\\.)*)\" ]]; then
     CTX_INSTANCE=${BASH_REMATCH[1]//\\\"/\"}
     CTX_CLASS=${BASH_REMATCH[3]//\\\"/\"}
   fi
+  [[ $properties =~ _NET_WM_PID\ =\ ([0-9]+) ]] && CTX_PID=${BASH_REMATCH[1]}
+}
+
+load_title() {
+  (( CTX_TITLE_LOADED )) && return 0
+  CTX_TITLE_LOADED=1
   CTX_TITLE=$(xdotool getwindowname "$CTX_WINDOW" 2>/dev/null)
-  CTX_PID=$(xdotool getwindowpid "$CTX_WINDOW" 2>/dev/null)
 }
 
 # For the tests: a made-up window, optionally with the real processes below CONTEXT_KEYS_FAKE_PID.
@@ -626,7 +631,7 @@ load_fake_context() {
   CTX_WINDOW=${CONTEXT_KEYS_FAKE_WINDOW:-1}
   CTX_CLASS=${CONTEXT_KEYS_FAKE_CLASS:-}
   CTX_INSTANCE=${CONTEXT_KEYS_FAKE_INSTANCE:-}
-  CTX_TITLE=${CONTEXT_KEYS_FAKE_TITLE:-}
+  CTX_TITLE=${CONTEXT_KEYS_FAKE_TITLE:-} CTX_TITLE_LOADED=1
   CTX_PID=${CONTEXT_KEYS_FAKE_PID:-}
   opt_dry_run=1
   [[ -n $CTX_PID ]] && return 0
@@ -643,12 +648,60 @@ load_fake_context() {
 # are left are all candidates, and a rule must match every one of them.
 
 declare -A PROC_NAME=() PROC_TTY=() PROC_GROUP=() PROC_FOREGROUND_GROUP=() PROC_CHILDREN=() GROUP_MEMBERS=()
+ALL_PROCESSES_LOADED=0
 
 # One entry per candidate terminal, its programs joined by ITEM_SEP
 CANDIDATE_CHAINS=() CANDIDATE_CMDS=()
 
-load_processes() {
+# Reads only the processes below the given one, which is many times faster than ps.
+load_processes_below() {
+  local index=0 pid children_file
+  local -a queue=("$1") children
+  (( ALL_PROCESSES_LOADED )) && return 0
+  if [[ ! -e /proc/$$/task/$$/children ]]; then load_all_processes; return 0; fi
+  while (( index < ${#queue[@]} )); do
+    pid=${queue[index]}
+    (( ++index ))
+    [[ -z ${PROC_NAME[$pid]+x} ]] && read_process "$pid" || continue
+    for children_file in "/proc/$pid/task/"*/children; do
+      children=()
+      { read -ra children <"$children_file"; } 2>/dev/null
+      queue+=("${children[@]}")
+    done
+  done
+}
+
+read_process() {
+  local pid=$1 stat='' name
+  local -a fields
+  { read -r -d '' stat <"/proc/$pid/stat"; } 2>/dev/null
+  [[ -n $stat ]] || return 1
+  # PID (NAME) STATE PARENT GROUP SESSION TTY FOREGROUND_GROUP ..., and NAME can contain anything.
+  name=${stat#*\(}
+  read -ra fields <<<"${stat##*\) }"
+  PROC_NAME[$pid]=${name%\)*}
+  PROC_GROUP[$pid]=${fields[2]}
+  PROC_FOREGROUND_GROUP[$pid]=${fields[5]}
+  PROC_CHILDREN[${fields[1]}]+="$pid "
+  GROUP_MEMBERS[${fields[2]}]+="$pid "
+  tty_name "${fields[4]}"
+  PROC_TTY[$pid]=$REPLY
+}
+
+# The device number has its minor part in bits 0-7 and 20-31, and the major part in between.
+tty_name() {
+  local major=$(( $1 >> 8 & 0xfff )) minor=$(( $1 & 0xff | $1 >> 12 & 0xfff00 ))
+  if (( $1 == 0 )); then REPLY='?'
+  elif (( major >= 136 && major <= 143 )); then REPLY=pts/$(( (major - 136) * 256 + minor ))
+  elif (( major == 4 && minor < 64 )); then REPLY=tty$minor
+  else REPLY=$major:$minor
+  fi
+}
+
+load_all_processes() {
   local pid parent group foreground_group tty name
+  ALL_PROCESSES_LOADED=1
+  PROC_CHILDREN=() GROUP_MEMBERS=()
   while read -r pid parent group foreground_group tty name; do
     PROC_NAME[$pid]=$name
     PROC_TTY[$pid]=$tty
@@ -680,6 +733,8 @@ foreground_process() {
   local group=${PROC_FOREGROUND_GROUP[$1]:--1} member
   local -a members=()
   (( group > 0 )) || return 1
+  # Its parent may have exited, so that it is no longer below the terminal.
+  [[ -n ${GROUP_MEMBERS[$group]-} ]] || (( ALL_PROCESSES_LOADED )) || load_all_processes
   REPLY=$group
   read -ra members <<<"${GROUP_MEMBERS[$group]:-}"
   # A shell script that runs tmux stays in front of it as the group leader.
@@ -736,6 +791,7 @@ collect_programs() {
   if [[ ${PROC_NAME[$leader]} == @(tmux|'tmux: client') ]]; then
     FOUND_CHAIN+=(tmux)
     if (( depth < 5 )) && query_tmux_client "$leader"; then
+      load_processes_below "$TMUX_PANE_PID"
       collect_programs "$TMUX_PANE_PID" $(( depth + 1 )) "$TMUX_PANE_CMD"
     else
       FOUND_CMDS+=(tmux)
@@ -789,7 +845,7 @@ load_programs() {
   (( CTX_PROGRAMS_LOADED )) && return 0
   CTX_PROGRAMS_LOADED=1
   [[ $CTX_PID =~ ^[1-9][0-9]*$ ]] || return 0
-  load_processes
+  load_processes_below "$CTX_PID"
   [[ -n ${PROC_NAME[$CTX_PID]+x} ]] || return 0
 
   find_child_ttys "${PROC_TTY[$CTX_PID]}" "$CTX_PID"
@@ -924,7 +980,7 @@ field_matches() {
     group)    match_holds "${GROUP_MATCHES[$pattern]}" ;;
     class)    any_value_matches "$operator" "$pattern" "$CTX_CLASS" ;;
     instance) any_value_matches "$operator" "$pattern" "$CTX_INSTANCE" ;;
-    title)    any_value_matches "$operator" "$pattern" "$CTX_TITLE" ;;
+    title)    load_title; any_value_matches "$operator" "$pattern" "$CTX_TITLE" ;;
     cmd)      load_programs; any_value_matches "$operator" "$pattern" "${CTX_CMDS[@]}" ;;
     proc)     load_programs; any_value_matches "$operator" "$pattern" "${CTX_CHAIN[@]}" ;;
     any)
@@ -1045,6 +1101,7 @@ suggest_rules() {
 
 print_context() {
   local window=none chains='' cmds='' candidate=0 note
+  load_title
   load_programs
   [[ -n $CTX_WINDOW ]] && printf -v window '0x%x (%d)' "$CTX_WINDOW" "$CTX_WINDOW"
   while :; do
@@ -1178,6 +1235,7 @@ send_keys() {
 # would hold it for as long as it runs.
 run_command() (
   release_lock
+  load_title
   export CONTEXT_KEYS_WINDOW=$CTX_WINDOW CONTEXT_KEYS_CLASS=$CTX_CLASS CONTEXT_KEYS_INSTANCE=$CTX_INSTANCE
   export CONTEXT_KEYS_TITLE=$CTX_TITLE CONTEXT_KEYS_CMD=$2
   exec bash -c "$1" </dev/null
