@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 kargayerde
+#
 # One key, a different action depending on the focused window and the program running in it.
 # Rule grammar, options and config file: i3-context-keys.1
 

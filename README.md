@@ -156,3 +156,7 @@ make test
 ```
 
 The key tests run i3 on a private X server and are skipped without `Xvfb`, a C compiler and the libXi and libXtst headers.
+
+## License
+
+[GPL-3.0-or-later](LICENSE)
