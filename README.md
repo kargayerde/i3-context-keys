@@ -14,10 +14,11 @@ This is just a shell script. Run it as a standalone file, or install it as a reg
 
 | Tool | Used for |
 |---|---|
-| `tmux` | finding programs inside tmux |
 | `xmodmap`, `xinput`, `xset` | keeping held modifiers and CapsLock out of the keys sent |
 | `flock` | keeping quick presses from mixing |
 | `notify-send` | error popups |
+
+Once you have the script, `i3-context-keys --check-deps` shows what is missing.
 
 ### Packages
 
@@ -150,8 +151,7 @@ Run this and focus a window within 3 seconds:
 i3-context-keys --context --wait 3
 ```
 
-It prints the window's names, the program in it, and rules to start from. It also lists missing optional tools.
-
+It prints the window's names, the program in it, and rules to start from.
 See `i3-context-keys --help` for all options and `man i3-context-keys` for the full reference.
 
 ## Limitations

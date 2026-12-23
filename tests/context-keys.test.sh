@@ -250,6 +250,10 @@ rm -rf "$standalone"
 echo "dependencies"
 bash_path=$(command -v bash)
 tools=$(mktemp -d)
+check_deps() { got=$(PATH=$tools "$bash_path" "$context_keys" --check-deps 2>&1); rc=$?; }
+check_deps
+if (( rc == 3 )) && [[ $got == *'missing  xprop '*'missing  flock '* ]]; then ok "--check-deps, nothing installed"
+else bad "--check-deps, nothing installed" "exit $rc, want 3"$'\n'"got: $got"; fi
 # needs NAME SUBSTRING OPTIONS... — exit 3 with only the tools in $tools installed
 needs() {
   local name=$1 want=$2 got rc; shift 2
@@ -263,9 +267,9 @@ chmod +x "$tools/xdotool"
 cp "$tools/xdotool" "$tools/ps"
 needs "lists only what is missing" 'not installed: xprop' '*:a'
 cp "$tools/xdotool" "$tools/xprop"
-got=$(DISPLAY=:stub PATH=$tools "$bash_path" "$context_keys" --context 2>&1)
-if [[ $got == *'missing:   tmux '*'missing:   notify-send '*'missing:   flock '* ]]; then ok "context lists optional tools"
-else bad "context lists optional tools" "$got"; fi
+check_deps
+if (( rc == 0 )) && [[ $got == *'ok       xprop '*'missing  flock '* ]]; then ok "--check-deps, only optional ones missing"
+else bad "--check-deps, only optional ones missing" "exit $rc, want 0"$'\n'"got: $got"; fi
 rm -rf "$tools"
 
 echo "suggested rules"

@@ -52,6 +52,7 @@ Options:
   -x, --context        show the focused window as rules see it, and suggest rules
       --wait SECONDS   wait before looking at the focused window
   -c, --check          validate RULES, --bind NAME, or else the whole config file
+      --check-deps     show which required and optional tools are installed
   -n, --dry-run        show which rule matches, but do nothing
   -w, --window ID      use this window instead of the focused one
   -d, --delay MS       wait before acting
@@ -591,13 +592,27 @@ require_dependencies() {
   [[ -n ${DISPLAY:-} ]] || die 3 "no X display (DISPLAY is not set)"
 }
 
-print_missing_optional_tools() {
-  is_installed tmux || printf 'missing:   tmux (optional: finds programs inside tmux)\n'
-  is_installed notify-send || printf 'missing:   notify-send (optional: shows errors as notifications)\n'
-  is_installed xmodmap || printf 'missing:   xmodmap (optional: keeps modifiers you hold from mixing with the keys sent)\n'
-  is_installed xinput || printf 'missing:   xinput (optional: presses modifiers you hold again after sending keys)\n'
-  is_installed xset || printf 'missing:   xset (optional: keeps CapsLock from changing the keys sent)\n'
-  is_installed flock || printf 'missing:   flock (optional: keeps quick presses from mixing)\n'
+check_dependencies() {
+  local tool purpose status exit_code=0
+  while read -r tool purpose; do
+    status=ok
+    if ! is_installed "$tool"; then
+      status=missing
+      [[ $purpose == required ]] && exit_code=3
+    fi
+    printf '%-8s %-12s %s\n' "$status" "$tool" "$purpose"
+  done <<'EOF'
+xdotool required
+xprop required
+ps required
+i3-msg optional: runs i3:COMMAND actions
+xmodmap optional: keeps modifiers you hold from mixing with the keys sent
+xinput optional: presses modifiers you still hold again afterwards
+xset optional: keeps CapsLock from changing the keys sent
+flock optional: keeps quick presses from mixing
+notify-send optional: shows errors as notifications
+EOF
+  return "$exit_code"
 }
 
 # ---- Focused window ----
@@ -1302,6 +1317,7 @@ parse_options() {
       --keep-modifiers) opt_keep_modifiers=1 ;;
       --notify)      opt_notify=on ;;
       --no-notify)   opt_notify=off ;;
+      --check-deps)  check_dependencies; exit ;;
       -h|--help)     usage; exit 0 ;;
       -V|--version)  printf '%s %s\n' "$PROG" "$VERSION"; exit 0 ;;
       --)            RULE_ARGS+=("${@:2}"); break ;;
@@ -1387,7 +1403,7 @@ main() {
   [[ -n ${CONTEXT_KEYS_FAKE:-} ]] || require_dependencies
   [[ $opt_wait == 0 ]] || sleep "$opt_wait"
   load_context
-  if (( opt_context )); then print_missing_optional_tools; show_context; exit; fi
+  if (( opt_context )); then show_context; exit; fi
   if ! find_matching_rule; then report_no_match; exit 1; fi
 
   format_matched_rule
