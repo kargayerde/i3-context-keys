@@ -57,7 +57,7 @@ cd i3-context-keys
 sudo make install
 ```
 
-This also installs the man page. `sudo make uninstall` removes both.
+This also installs the man page, and puts a copy of `example.conf` in `/usr/local/share/doc/i3-context-keys/`. It doesn't touch your own config. `sudo make uninstall` removes all of it.
 
 To install without root, use `make install PREFIX="$HOME/.local"`. If i3 can't find the command, use its full path.
 
@@ -77,6 +77,8 @@ paste =
 ```
 
 The first rule that matches wins. Check the file with `i3-context-keys --check`.
+
+See [example.conf](example.conf) for more to copy: tabs, save, find, media keys, closing windows.
 
 ### 2. Bind the keys in i3
 

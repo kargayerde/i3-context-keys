@@ -226,6 +226,9 @@ rm "$config"
 opt "missing config" 2 --config "$config" --bind copy
 opt "bad wait"       2 --wait soon a:b
 
+got=$(bash "$context_keys" --config "$here/../example.conf" --check 2>&1); rc=$?
+if (( rc == 0 )) && [[ $got != *warning* ]]; then ok "example.conf"; else bad "example.conf" "exit $rc"$'\n'"$got"; fi
+
 echo "config next to the script"
 standalone=$(mktemp -d)
 mkdir -p "$standalone/bin" "$standalone/links" "$standalone/xdg/i3-context-keys"
