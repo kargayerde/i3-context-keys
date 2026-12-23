@@ -1,0 +1,175 @@
+.TH I3-CONTEXT-KEYS 1 "" "" "User Commands"
+.SH NAME
+i3\-context\-keys \- run a different action for the same key depending on the focused window
+.SH SYNOPSIS
+.nf
+\fBi3\-context\-keys\fR [\fIOPTIONS\fR] \fIRULES\fR...
+\fBi3\-context\-keys\fR [\fIOPTIONS\fR] \fB\-\-bind\fR \fINAME\fR
+\fBi3\-context\-keys\fR \fB\-\-context\fR [\fB\-\-wait\fR \fISECONDS\fR]
+\fBi3\-context\-keys\fR \fB\-\-check\fR
+.fi
+.SH DESCRIPTION
+Looks at the focused window and the program running in it, and runs the actions of the first rule that matches. If nothing matches, nothing happens.
+.PP
+Bind it with \fB\-\-release\fR in i3, because i3 has the keyboard until you let go of the key, and keys sent before that get lost.
+.PP
+It is a single script. Without installing it, run \fBi3\-context\-keys.sh\fR by its path instead.
+.SH OPTIONS
+.TP
+\fB\-b\fR, \fB\-\-bind\fR \fINAME\fR
+Use the rules called \fINAME\fR in the config file.
+.TP
+\fB\-\-config\fR \fIFILE\fR
+Use this config file instead of the default one.
+.TP
+\fB\-x\fR, \fB\-\-context\fR
+Show the focused window as rules see it, and suggest rules for it. With rules, show which one matches.
+.TP
+\fB\-\-wait\fR \fISECONDS\fR
+Wait before looking at the focused window, so that you can focus another one.
+.TP
+\fB\-c\fR, \fB\-\-check\fR
+Validate the rules and print them. Without rules or \fB\-\-bind\fR, validate the whole config file. Doesn\(aqt need X.
+.TP
+\fB\-n\fR, \fB\-\-dry\-run\fR
+Show which rule matches and its actions, but do nothing.
+.TP
+\fB\-w\fR, \fB\-\-window\fR \fIID\fR
+Use this window (decimal or 0x hex) instead of the focused one.
+.TP
+\fB\-d\fR, \fB\-\-delay\fR \fIMS\fR
+Wait this many milliseconds before acting.
+.TP
+\fB\-\-key\-delay\fR \fIMS\fR
+Delay between the keys of a sequence, 12 by default.
+.TP
+\fB\-\-keep\-modifiers\fR
+Don\(aqt release the modifiers you hold, or turn off CapsLock, while keys are sent. By default both are restored afterwards, except for modifiers you have let go of.
+.TP
+\fB\-\-notify\fR
+Also send a notification when no rule matches.
+.TP
+\fB\-\-no\-notify\fR
+Never send notifications. By default, errors do when stderr is not a terminal.
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Log the decision to stderr.
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Show a short help.
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Show the version.
+.SH RULES
+A rule is \fIMATCH\fR\fB:\fR\fIACTIONS\fR. Rules are separated by whitespace or \fB;\fR and tried left to right. The first match wins.
+.SS Match
+A match is made of terms. \fB&\fR means and, \fB|\fR means or, and \fB&\fR binds tighter. \fB!\fR before a term negates it.
+.PP
+A term is a pattern, or a field, an operator and a pattern. Matching ignores case.
+.TP
+\fBclass\fR
+Class of the window (WM_CLASS), such as Vivaldi\-stable.
+.TP
+\fBinstance\fR
+Instance of the window (WM_CLASS), such as web.whatsapp.com.
+.TP
+\fBtitle\fR
+Title of the window.
+.TP
+\fBcmd\fR
+Program in the foreground of the terminal, also inside tmux: nvim, htop, zsh.
+.TP
+\fBproc\fR
+Any program on the way there: tmux as well as nvim.
+.PP
+The operator \fB=\fR compares the whole value with a glob (*, ?, [...], @(a|b)). The operator \fB\(ti\fR finds an extended regular expression anywhere in the value.
+.PP
+A pattern without a field is a glob that is compared with class, instance, cmd and proc. Names are matched in full: vivaldi\-stable, not vivaldi. A lone \fB*\fR matches every window, and also when no window is focused.
+.SS Actions
+Actions are separated by commas and run in order.
+.TP
+\fICHORD\fR or \fBkey:\fR\fICHORD\fR
+Send a key, with modifiers joined by \- or +: ctrl\-shift\-v, alt\-Left, ctrl\-\-.
+.TP
+\fBtype:\fR\fITEXT\fR
+Type text.
+.TP
+\fBexec:\fR\fICOMMAND\fR
+Run a command with \fBbash \-c\fR. The next actions wait for it to end.
+.TP
+\fBi3:\fR\fICOMMAND\fR
+Run an i3 command.
+.TP
+\fBsleep:\fR\fIN\fR[\fBms\fR|\fBs\fR]
+Wait, for at most 10 seconds. The default unit is seconds.
+.TP
+\fBnone\fR
+Do nothing. Later rules are not tried.
+.PP
+Modifiers: ctrl, shift, alt, super (or win), hyper, meta, altgr.
+.PP
+Keys: one character, a name (esc enter tab space bs del ins home end pgup pgdn up down left right menu print f1 to f35), or any X keysym, such as XF86Back or U20AC.
+.SS Quoting
+Quotes keep spaces and special characters together: \(aq...\(aq or \(dq...\(dq. A backslash escapes one character. Quotes don\(aqt turn off globs: write [*] for a literal *.
+.SH CONFIG FILE
+Each binding is a name, an equals sign and its rules. The rules can continue on indented lines, but a rule can\(aqt span lines. Lines that start with # are comments.
+.PP
+.EX
+copy  = nvim:y  ghostty|urxvt:ctrl\-shift\-c  *:ctrl\-c
+
+paste =
+  nvim:p
+  ghostty|urxvt:ctrl\-shift\-v
+  *:ctrl\-v
+.EE
+.PP
+Names can contain letters, digits, \- and _.
+.SS Groups
+A name that starts with @ defines a group, a match to reuse in rules:
+.PP
+.EX
+@browser = firefox|chromium|vivaldi\-stable
+@editor =
+  vim|nvim
+  cmd=vi
+
+back = @browser:alt\-Left  @editor:Escape,u  *:ctrl\-z
+.EE
+.PP
+A group can use everything a match can, with spaces around & and |. Each indented line adds an alternative. A group can contain groups that are defined above it. In rules it works like any other term: !@browser, @browser&title=docs*. Write \(dq@name\(dq for a pattern that starts with @.
+.SH SEVERAL TABS IN ONE WINDOW
+X doesn\(aqt tell which tab or split of a terminal is focused. It is known if the tab runs tmux with \fBfocus\-events on\fR. Otherwise a rule matches only if it holds for every tab. Separate windows of one terminal process are told apart if the terminal sets WINDOWID. The title is never used to guess.
+.SH ENVIRONMENT
+Commands run by \fBexec:\fR get CONTEXT_KEYS_WINDOW, CONTEXT_KEYS_CLASS, CONTEXT_KEYS_INSTANCE, CONTEXT_KEYS_TITLE and CONTEXT_KEYS_CMD.
+.SH FILES
+The first one that exists is used, unless \fB\-\-config\fR names another.
+.TP
+\fIi3\-context\-keys.conf\fR
+Next to the script itself, after following symlinks. Meant for a standalone copy.
+.TP
+\fI$XDG_CONFIG_HOME/i3\-context\-keys/config\fR
+The config file of the user. XDG_CONFIG_HOME is \(ti/.config by default.
+.SH EXIT STATUS
+.TP
+\fB0\fR
+A rule matched and its actions ran.
+.TP
+\fB1\fR
+No rule matched.
+.TP
+\fB2\fR
+Wrong usage, rule or config file.
+.TP
+\fB3\fR
+A tool or the X display is missing.
+.TP
+\fB4\fR
+An action failed.
+.SH EXAMPLES
+.EX
+i3\-context\-keys \(aqcmd=\(dq@(vim|nvim)\(dq:p  ghostty|urxvt:ctrl\-shift\-v  *:ctrl\-v\(aq
+i3\-context\-keys \(aqghostty&!nvim:ctrl\-shift\-Right  vivaldi\-stable:ctrl\-Tab\(aq
+i3\-context\-keys \(aqtitle\(ti\(dqpull request\(dq:ctrl\-Return  *:none\(aq
+.EE
+.SH SEE ALSO
+\fBi3\fR(1), \fBxdotool\fR(1), \fBxprop\fR(1), \fBxev\fR(1), \fBtmux\fR(1)

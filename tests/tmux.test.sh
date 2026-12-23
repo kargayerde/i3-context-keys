@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tmux.test.sh — does context-key.sh see the program in the active tmux pane?
+# tmux.test.sh — does i3-context-keys.sh see the program in the active tmux pane?
 #
 # Runs real tmux clients on private sockets. Window names, pane titles and the terminal title
 # are set to misleading values, so a test only passes when the process itself was found.
@@ -9,7 +9,7 @@
 
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-ck="$here/../context-key.sh"
+context_keys="$here/../i3-context-keys.sh"
 verbose=0; [[ ${1:-} == -v ]] && verbose=1
 pass=0 fail=0
 
@@ -19,13 +19,19 @@ done
 
 unset TMUX TMUX_PANE
 work=$(mktemp -d)
-sock="ctxkey-tmux-$$"
+sock="context-keys-tmux-$$"
 clients=()
 
 cleanup() {
+  exec 2>/dev/null
   tmux -L "$sock" kill-server 2>/dev/null
   tmux -S "$work/path.sock" kill-server 2>/dev/null
-  (( ${#clients[@]} )) && kill "${clients[@]}" 2>/dev/null
+  # An old script(1) ignores a plain kill once its command has ended.
+  if (( ${#clients[@]} )); then
+    kill "${clients[@]}" 2>/dev/null
+    sleep 0.3
+    kill -KILL "${clients[@]}" 2>/dev/null
+  fi
   wait 2>/dev/null
   rm -rf "$work"
 }
@@ -50,8 +56,8 @@ attach() {
 # context PID [RULES...] — what the rules see for a window owned by PID
 context() {
   local pid=$1; shift
-  CTXKEY_FAKE=1 CTXKEY_FAKE_CLASS=xterm CTXKEY_FAKE_TITLE=${TITLE-} CTXKEY_FAKE_PID=$pid \
-    bash "$ck" --no-notify -x "$@" 2>&1
+  CONTEXT_KEYS_FAKE=1 CONTEXT_KEYS_FAKE_CLASS=xterm CONTEXT_KEYS_FAKE_TITLE=${TITLE-} CONTEXT_KEYS_FAKE_PID=$pid \
+    bash "$context_keys" --no-notify -x "$@" 2>&1
 }
 
 # sees NAME PID PROGRAM — cmd is exactly PROGRAM, and a cmd= rule for it wins
@@ -140,6 +146,8 @@ t select-window -t grouped:1
 attach "tmux -L $sock attach -t grouped"; grouped=$CLIENT
 sees "grouped session on another window" "$grouped" less
 sees "and the original is unaffected" "$main" nvim
+attach "bash -c 'tmux -L $sock attach -t other; true'"
+sees "tmux started by a script" "$CLIENT" htop
 
 echo "sockets"
 tmux -S "$work/path.sock" -f /dev/null new-session -d -s main -n nvim "$(run less)"
@@ -155,13 +163,13 @@ together() {
   done
   (
     i=0
-    trap 'kill $(jobs -p) 2>/dev/null' EXIT TERM
+    trap 'kill -KILL $(jobs -p) 2>/dev/null' EXIT TERM
     for command in "$@"; do
       env -u WINDOWID TERM=xterm-256color bash -c "$command" <>"$work/in.$i" >/dev/null 2>&1 &
       (( ++i ))
     done
     wait
-  ) &
+  ) 2>/dev/null &
   TOGETHER=$!
   clients+=("$TOGETHER")
 }
@@ -183,33 +191,37 @@ wins() {
   done
   (( ++pass )); (( verbose )) && printf '  ok    %s\n' "$name"
 }
-export CTXKEY_FAKE_WINDOW=1001
+export CONTEXT_KEYS_FAKE_WINDOW=1001
 rules=(cmd=nvim:a cmd=htop:b '*:c')
 
 echo "one terminal process, several windows (WINDOWID)"
 together "export WINDOWID=1001; $(term "$(run nvim)")" "export WINDOWID=0x3ea; $(term "$(run htop)")"
 sleep 0.5
 wins "first window" "$TOGETHER" 1 "${rules[@]}"
-CTXKEY_FAKE_WINDOW=1002 wins "second window, hex id" "$TOGETHER" 2 "${rules[@]}"
+CONTEXT_KEYS_FAKE_WINDOW=1002 wins "second window, hex id" "$TOGETHER" 2 "${rules[@]}"
 together "export WINDOWID=1001; $(term "tmux -L $sock attach -t main")" "export WINDOWID=1002; $(term "tmux -L $sock attach -t other")"
 sleep 0.5
 wins "tmux in the first window" "$TOGETHER" 1 "${rules[@]}"
-CTXKEY_FAKE_WINDOW=1002 wins "tmux in the second window" "$TOGETHER" 2 "${rules[@]}"
+CONTEXT_KEYS_FAKE_WINDOW=1002 wins "tmux in the second window" "$TOGETHER" 2 "${rules[@]}"
 
 echo "several tabs in one window (tmux focus)"
-t set -g focus-events on
-together "$(term "tmux -L $sock -T focus attach -t main")" "$(term "tmux -L $sock -T focus attach -t other")"
-tabs=$TOGETHER
-sleep 1
-printf '\033[O' >"$work/in.0"
-wins "second tab has the focus" "$tabs" 2 "${rules[@]}"
-printf '\033[I' >"$work/in.0"; printf '\033[O' >"$work/in.1"
-wins "first tab has the focus" "$tabs" 1 "${rules[@]}"
-together "$(term "tmux -L $sock -T focus attach -t main")" "$(term "$(run htop)")"
-sleep 1
-wins "tmux tab focused, plain tab not" "$TOGETHER" 1 "${rules[@]}"
-printf '\033[O' >"$work/in.0"
-wins "plain tab focused, tmux tab not" "$TOGETHER" 2 "${rules[@]}"
+if tmux -T focus -V >/dev/null 2>&1; then
+  t set -g focus-events on
+  together "$(term "tmux -L $sock -T focus attach -t main")" "$(term "tmux -L $sock -T focus attach -t other")"
+  tabs=$TOGETHER
+  sleep 1
+  printf '\033[O' >"$work/in.0"
+  wins "second tab has the focus" "$tabs" 2 "${rules[@]}"
+  printf '\033[I' >"$work/in.0"; printf '\033[O' >"$work/in.1"
+  wins "first tab has the focus" "$tabs" 1 "${rules[@]}"
+  together "$(term "tmux -L $sock -T focus attach -t main")" "$(term "$(run htop)")"
+  sleep 1
+  wins "tmux tab focused, plain tab not" "$TOGETHER" 1 "${rules[@]}"
+  printf '\033[O' >"$work/in.0"
+  wins "plain tab focused, tmux tab not" "$TOGETHER" 2 "${rules[@]}"
+else
+  echo "  skip  (needs tmux 3.2)"
+fi
 
 echo "several tabs, focus unknown: only rules that hold for all"
 together "$(term "$(run nvim)")" "$(term "$(run htop)")"

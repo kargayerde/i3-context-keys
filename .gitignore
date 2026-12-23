@@ -1,0 +1,12 @@
+# Personal config next to the standalone script
+/i3-context-keys.conf
+
+# Editors
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+
+# System
+.DS_Store

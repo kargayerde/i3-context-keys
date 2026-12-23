@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# context-key.test.sh — tests for context-key.sh: rule parsing (--check), rule errors, matching
-# against made-up windows (CTXKEY_FAKE_*, never sends keys), and a real tmux client (skipped
+# context-keys.test.sh — tests for i3-context-keys.sh: rule parsing (--check), rule errors, matching
+# against made-up windows (CONTEXT_KEYS_FAKE_*, never sends keys), and a real tmux client (skipped
 # without tmux / script).
 #
-# Usage:  bash tests/context-key.test.sh [-v]
+# Usage:  bash tests/context-keys.test.sh [-v]
 
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-ck="$here/../context-key.sh"
+context_keys="$here/../i3-context-keys.sh"
 verbose=0; [[ ${1:-} == -v ]] && verbose=1
 pass=0 fail=0
 
@@ -17,20 +17,20 @@ bad() { (( ++fail )); printf '  FAIL  %s\n%s\n' "$1" "$2" | sed '2,$s/^/        
 # check NAME EXPECTED_OUTPUT RULES... — --check prints EXPECTED and exits 0
 check() {
   local name=$1 want=$2 got; shift 2
-  got=$(bash "$ck" --no-notify --check "$@" 2>&1); local rc=$?
+  got=$(bash "$context_keys" --no-notify --check "$@" 2>&1); local rc=$?
   if (( rc == 0 )) && [[ $got == "$want" ]]; then ok "$name"; else bad "$name" "exit $rc"$'\n'"want: $want"$'\n'"got:  $got"; fi
 }
 # reject NAME SUBSTRING RULES... — a rule error: exit 2, stderr contains SUBSTRING
 reject() {
   local name=$1 want=$2 got; shift 2
-  got=$(bash "$ck" --no-notify --check "$@" 2>&1); local rc=$?
+  got=$(bash "$context_keys" --no-notify --check "$@" 2>&1); local rc=$?
   if (( rc == 2 )) && [[ $got == *"$want"* ]]; then ok "$name"; else bad "$name" "exit $rc, want 2 with: $want"$'\n'"got: $got"; fi
 }
 # match NAME WANT RULES... — WANT is a rule number or 'none'; window from FAKE_* variables
 match() {
   local name=$1 want=$2 got rc; shift 2
-  got=$(CTXKEY_FAKE=1 CTXKEY_FAKE_CLASS=${CLASS-} CTXKEY_FAKE_INSTANCE=${INSTANCE-} CTXKEY_FAKE_TITLE=${TITLE-} \
-        CTXKEY_FAKE_CHAIN=${CHAIN-} bash "$ck" --no-notify "$@" 2>&1); rc=$?
+  got=$(CONTEXT_KEYS_FAKE=1 CONTEXT_KEYS_FAKE_CLASS=${CLASS-} CONTEXT_KEYS_FAKE_INSTANCE=${INSTANCE-} CONTEXT_KEYS_FAKE_TITLE=${TITLE-} \
+        CONTEXT_KEYS_FAKE_CHAIN=${CHAIN-} bash "$context_keys" --no-notify "$@" 2>&1); rc=$?
   if [[ $want == none ]]; then
     if (( rc == 1 )) && [[ $got == 'match: none' ]]; then ok "$name"; else bad "$name" "exit $rc, want 1 / match: none"$'\n'"got: $got"; fi
   elif (( rc == 0 )) && [[ $got == "match: rule $want "* ]]; then ok "$name"
@@ -78,9 +78,10 @@ check "fields"        "rule 1: class=Foo & instance=bar & title=baz & cmd=htop &
   'class=Foo&instance=bar&title=baz&cmd=htop&proc=tmux:q'
 check "field case"    'rule 1: title=x => key:a'                               'TITLE=x:a'
 check "pattern keeps = and ~" "rule 1: title='a=b~c' => key:a"                 'title=a=b~c:a'
-check "catch-all warning" $'rule 1: * => key:a\nrule 2: b => key:c\ncontext-key.sh: warning: rule 1 matches every window: the rules after it never run' '*:a b:c'
+check "catch-all warning" $'rule 1: * => key:a\nrule 2: b => key:c\ni3-context-keys.sh: warning: rule 1 matches every window: the rules after it never run' '*:a b:c'
 
 echo "rule errors"
+reject "group without config" "unknown group '@a'"   '@a:b'
 reject "no action"          "expected '&', '|' or ':'"   'nvim'
 reject "no pattern"         'expected a pattern'          ':p'
 reject "empty alternative"  'expected a pattern'          'a|:b'
@@ -119,7 +120,7 @@ reject "type then colon"    "unknown action kind 'x'"     'type:x:y'
 echo "options"
 opt() {
   local name=$1 want_rc=$2; shift 2
-  bash "$ck" --no-notify "$@" >/dev/null 2>&1; local rc=$?
+  bash "$context_keys" --no-notify "$@" >/dev/null 2>&1; local rc=$?
   if (( rc == want_rc )); then ok "$name"; else bad "$name" "exit $rc, want $want_rc"; fi
 }
 opt "no arguments"     2
@@ -172,16 +173,181 @@ CLASS='' INSTANCE='' TITLE='' CHAIN=''
 match "no window: catch-all"  1    '*:a'
 match "no window: name"       none 'ghostty:a'
 
+echo "config file"
+config=$(mktemp)
+# config_gives NAME EXIT_CODE SUBSTRING CONFIG OPTIONS...
+config_gives() {
+  local name=$1 want_rc=$2 want=$3 got rc
+  printf '%s\n' "$4" >"$config"; shift 4
+  got=$(bash "$context_keys" --no-notify --config "$config" "$@" 2>&1); rc=$?
+  if (( rc == want_rc )) && [[ $got == *"$want"* ]]; then ok "$name"
+  else bad "$name" "exit $rc, want $want_rc with: $want"$'\n'"got: $got"; fi
+}
+BINDINGS=$'# keys\ncopy = nvim:y *:ctrl-c\n\npaste =\n  nvim:p\n  # comment\n  *:ctrl-v'
+config_gives "one line"          0 $'rule 1: nvim => key:y\nrule 2: * => key:ctrl+c' "$BINDINGS" -c -b copy
+config_gives "indented lines"    0 $'rule 1: nvim => key:p\nrule 2: * => key:ctrl+v' "$BINDINGS" -c --bind=paste
+config_gives "check everything"  0 $'copy\n  rule 1: nvim => key:y\n  rule 2: * => key:ctrl+c\npaste\n' "$BINDINGS" --check
+config_gives "quotes need no escaping" 0 "type:':w'" 'save = nvim:Escape,type:":w",Return' -c -b save
+config_gives "unknown binding"   2 'it has: copy paste'          "$BINDINGS" -c -b cut
+config_gives "rule error column" 2 "$config:2, column 12: unknown field 'foo'" $'#\na =  x:b   foo=x:y' -c
+config_gives "defined twice"     2 ":2: 'a' is already defined on line 1" $'a = x:y\na = x:z' -c
+config_gives "no rules"          2 ":1: 'a' has no rules"        'a =' -c
+GROUPS_CONFIG=$'@browser = firefox | chromium\n@app =\n  @browser\n  title~mail&!mpv\nback = @browser:alt-Left  !@app:x  *:y'
+config_gives "groups"            0 $'@browser = firefox | chromium\n@app = @browser | title~mail & !mpv\nback\n  rule 1: @browser => key:alt+Left\n  rule 2: !@app => key:x' "$GROUPS_CONFIG" -c
+config_gives "group defined below its use" 0 'rule 1: @a => key:x' $'b = @a:x\n@a = foo' -c -b b
+config_gives "quoted @ is no group" 0 "rule 1: '@a' => key:x"    'b = "@a":x' -c -b b
+config_gives "unknown group"     2 ":1, column 5: unknown group '@a'" 'b = @a:x' -c
+config_gives "group in itself"   2 ":2, column 3: unknown group '@a'" $'@a = foo\n  @a\nb = @a:x' -c
+config_gives "group with an action" 2 "expected '&' or '|' between" $'@a = foo:x\nb = @a:x' -c
+config_gives "group without |"   2 "expected '&' or '|' between" $'@a = foo bar\nb = @a:x' -c
+config_gives "empty group"       2 ":1: '@a' has no patterns"    $'@a =\nb = x:y' -c
+config_gives "group is no binding" 2 "no binding '@a'"           $'@a = foo\nb = @a:x' -b @a
+config_gives "stray line"        2 ':1: expected NAME = RULES'   'nvim:y' -c
+config_gives "rules before a name" 2 ':1: expected NAME = RULES' '  nvim:y' -c
+config_gives "empty config"      2 'no bindings in'              '# nothing' -c
+config_gives "bind and rules"    2 "can't be combined"           "$BINDINGS" -b copy a:b
+config_gives "unreachable rule"  0 'warning: a: rule 1 matches every window' 'a = *:x b:y' -c
+# picks NAME RULE CLASS CHAIN TITLE — which rule of the binding "back" wins
+picks() {
+  local got
+  got=$(CONTEXT_KEYS_FAKE=1 CONTEXT_KEYS_FAKE_CLASS=$3 CONTEXT_KEYS_FAKE_CHAIN=$4 CONTEXT_KEYS_FAKE_TITLE=${5-} \
+        bash "$context_keys" --no-notify --config "$config" -b back 2>&1)
+  if [[ $got == "match: rule $2 "* ]]; then ok "$1"; else bad "$1" "want rule $2"$'\n'"got: $got"; fi
+}
+printf '%s\n' "$GROUPS_CONFIG" >"$config"
+picks "group matches"            1 chromium ''
+picks "negated group"            2 gimp ''
+picks "nested group, and"        3 gimp '' 'Mail'
+picks "not inside a group"       2 gimp mpv 'Mail'
+printf '%s\n' '@editor = cmd=vim|nano' 'back = @editor&xterm:a *:b' >"$config"
+picks "group sees programs"      1 xterm 'tmux nano'
+picks "group and window"         2 urxvt 'tmux nano'
+rm "$config"
+opt "missing config" 2 --config "$config" --bind copy
+opt "bad wait"       2 --wait soon a:b
+
+echo "config next to the script"
+standalone=$(mktemp -d)
+mkdir -p "$standalone/bin" "$standalone/links" "$standalone/xdg/i3-context-keys"
+cp "$context_keys" "$standalone/bin/keys.sh"
+ln -s ../bin/keys.sh "$standalone/links/keys"
+# finds NAME EXIT_CODE SUBSTRING SCRIPT OPTIONS...
+finds() {
+  local name=$1 want_rc=$2 want=$3 script=$4 got rc; shift 4
+  got=$(XDG_CONFIG_HOME=$standalone/xdg bash "$standalone/$script" --no-notify "$@" 2>&1); rc=$?
+  if (( rc == want_rc )) && [[ $got == *"$want"* ]]; then ok "$name"
+  else bad "$name" "exit $rc, want $want_rc with: $want"$'\n'"got: $got"; fi
+}
+finds "no config: both places named" 2 "create $standalone/bin/i3-context-keys.conf or $standalone/xdg/i3-context-keys/config" bin/keys.sh -c -b a
+echo 'a = user:x' >"$standalone/xdg/i3-context-keys/config"
+finds "user config"               0 'rule 1: user => key:x'   bin/keys.sh -c -b a
+echo 'a = beside:x' >"$standalone/bin/i3-context-keys.conf"
+finds "next to the script first"  0 'rule 1: beside => key:x' bin/keys.sh -c -b a
+finds "script run by a symlink"   0 'rule 1: beside => key:x' links/keys -c -b a
+finds "--config wins"             0 'rule 1: user => key:x'   bin/keys.sh --config "$standalone/xdg/i3-context-keys/config" -c -b a
+rm -rf "$standalone"
+
+echo "dependencies"
+bash_path=$(command -v bash)
+tools=$(mktemp -d)
+# needs NAME SUBSTRING OPTIONS... — exit 3 with only the tools in $tools installed
+needs() {
+  local name=$1 want=$2 got rc; shift 2
+  got=$(DISPLAY=:stub PATH=$tools "$bash_path" "$context_keys" --no-notify "$@" 2>&1); rc=$?
+  if (( rc == 3 )) && [[ $got == *"$want" ]]; then ok "$name"; else bad "$name" "exit $rc, want 3 with: $want"$'\n'"got: $got"; fi
+}
+needs "lists everything missing" 'not installed: xdotool xprop ps' '*:a'
+needs "i3-msg for i3 actions"    'not installed: xdotool xprop ps i3-msg' 'x:a' '*:b,i3:"workspace next"'
+printf '#!%s\nexit 1\n' "$bash_path" >"$tools/xdotool"
+chmod +x "$tools/xdotool"
+cp "$tools/xdotool" "$tools/ps"
+needs "lists only what is missing" 'not installed: xprop' '*:a'
+cp "$tools/xdotool" "$tools/xprop"
+got=$(DISPLAY=:stub PATH=$tools "$bash_path" "$context_keys" --context 2>&1)
+if [[ $got == *'missing:   tmux '*'missing:   notify-send '*'missing:   flock '* ]]; then ok "context lists optional tools"
+else bad "context lists optional tools" "$got"; fi
+rm -rf "$tools"
+
+echo "suggested rules"
+# suggests NAME WANT — the "try:" line for the window from the FAKE_* variables
+suggests() {
+  local got
+  got=$(CONTEXT_KEYS_FAKE=1 CONTEXT_KEYS_FAKE_CLASS=$CLASS CONTEXT_KEYS_FAKE_INSTANCE=$INSTANCE CONTEXT_KEYS_FAKE_CHAIN=$CHAIN \
+        bash "$context_keys" --context 2>&1)
+  if [[ $got == *$'\ntry:       '"$2" ]]; then ok "$1"; else bad "$1" "want: $2"$'\n'"got: $got"; fi
+}
+CLASS=com.mitchellh.ghostty INSTANCE=ghostty CHAIN='tmux nvim'
+suggests "program, then window" 'nvim:KEY  ghostty:KEY'
+CHAIN=zsh
+suggests "no rule for a shell"  'ghostty:KEY'
+CLASS=Foo INSTANCE='my app' CHAIN=''
+suggests "quoted name"          "'my app':KEY"
+
+echo "actions (stand-in X tools)"
+stub=$(mktemp -d)
+printf '#!/bin/sh\ncase $1 in key|type) echo "$*" >>"%s/calls" ;; *) exit 1 ;; esac\n' "$stub" >"$stub/xdotool"
+printf '#!/bin/sh\nexit 1\n' >"$stub/xprop"
+chmod +x "$stub/xdotool" "$stub/xprop"
+# sends NAME WANT OPTIONS... — the xdotool calls that were made
+sends() {
+  local name=$1 want=$2 got; shift 2
+  : >"$stub/calls"
+  DISPLAY=:stub XDG_RUNTIME_DIR=$stub PATH=$stub:$PATH bash "$context_keys" --no-notify "$@"
+  got=$(<"$stub/calls")
+  if [[ $got == "$want" ]]; then ok "$name"; else bad "$name" "want: $want"$'\n'"got: $got"; fi
+}
+sends "keys in one call"  'key --delay 12 -- ctrl+b n'  '*:ctrl-b,n'
+sends "keep modifiers"    'key --delay 12 -- ctrl+b'    --keep-modifiers '*:ctrl-b'
+sends "keys around text"  $'key --delay 5 -- Escape\ntype --delay 5 -- :w\nkey --delay 5 -- Return' --key-delay 5 '*:Escape,type:":w",Return'
+sends "none sends nothing" ''                           '*:none'
+sends "delay and wait"    'key --delay 12 -- a' --delay 10 --wait 0.01 '*:a'
+rm -rf "$stub"
+
+echo "lock (stand-in X tools)"
+if command -v flock >/dev/null; then
+  stub=$(mktemp -d)
+  printf '#!/bin/sh\nexit 1\n' >"$stub/xdotool"
+  cp "$stub/xdotool" "$stub/xprop"
+  chmod +x "$stub/xdotool" "$stub/xprop"
+  act() { DISPLAY=:stub XDG_RUNTIME_DIR=$stub PATH=$stub:$PATH bash "$context_keys" --no-notify "$@" 2>&1; }
+  # free NAME — the next press gets the lock without a warning
+  free() {
+    local got rc
+    got=$(act '*:none'); rc=$?
+    if (( rc == 0 )) && [[ -z $got ]]; then ok "$1"; else bad "$1" "exit $rc"$'\n'"got: $got"; fi
+  }
+  act '*:exec:"sleep 4 >/dev/null 2>&1 &"' >/dev/null
+  free "background exec doesn't hold the lock"
+  act '*:exec:"sleep 4 >/dev/null 2>&1 &",none' >/dev/null
+  free "nor when actions follow it"
+  act "*:exec:'touch \"$stub/started\"; sleep 4'" >/dev/null &
+  lpid=$!
+  for _ in {1..30}; do [[ -e $stub/started ]] && break; sleep 0.1; done
+  free "last exec in the foreground doesn't hold the lock"
+  wait "$lpid"
+  act "*:exec:'touch \"$stub/chain\"; sleep 1',exec:'touch \"$stub/done\"',none" >/dev/null &
+  lpid=$!
+  for _ in {1..30}; do [[ -e $stub/chain ]] && break; sleep 0.1; done
+  got=$(act "*:exec:'test -e \"$stub/done\"'"); rc=$?
+  if (( rc == 0 )); then ok "a second press waits for a chain"; else bad "a second press waits for a chain" "exit $rc: $got"; fi
+  wait "$lpid"
+  act '*:exec:"exit 3"' >/dev/null; rc=$?
+  if (( rc == 4 )); then ok "failed exec exits 4"; else bad "failed exec exits 4" "exit $rc"; fi
+  rm -rf "$stub"
+else
+  echo "  skip  (needs flock)"
+fi
+
 echo "matching (real tmux client)"
 if command -v tmux >/dev/null && command -v script >/dev/null; then
-  sock="ctxkey-test-$$"
+  sock="context-keys-test-$$"
   tmux -L "$sock" -f /dev/null new-session -d -s t -x 80 -y 24 'sleep 30' 2>/dev/null
-  script -qfc "tmux -L $sock attach -t t" /dev/null < <(sleep 30) >/dev/null 2>&1 &
+  TERM=xterm-256color script -qfc "tmux -L $sock attach -t t" /dev/null < <(sleep 30) >/dev/null 2>&1 &
   spid=$!
   got=''
   for _ in {1..30}; do
     sleep 0.1
-    got=$(CTXKEY_FAKE=1 CTXKEY_FAKE_CLASS=xterm CTXKEY_FAKE_PID=$spid bash "$ck" --no-notify -x 'cmd=sleep:a' 2>&1)
+    got=$(CONTEXT_KEYS_FAKE=1 CONTEXT_KEYS_FAKE_CLASS=xterm CONTEXT_KEYS_FAKE_PID=$spid bash "$context_keys" --no-notify -x 'cmd=sleep:a' 2>&1)
     [[ $got == *'match:     rule 1'* ]] && break
   done
   if [[ $got == *'proc:      tmux > sleep'* && $got == *'match:     rule 1'* ]]; then ok "tmux pane command"
