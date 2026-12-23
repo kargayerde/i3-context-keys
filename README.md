@@ -51,7 +51,17 @@ chmod +x i3-context-keys.sh
 
 Use its full path wherever the examples below say `i3-context-keys`.
 
-### As a command
+### Arch package
+
+```sh
+mkdir i3-context-keys && cd i3-context-keys
+curl -LO https://github.com/kargayerde/i3-context-keys/releases/latest/download/PKGBUILD
+makepkg -si
+```
+
+This needs `base-devel`. It installs the required packages too, and pacman lists the optional ones. The example config goes in `/usr/share/doc/i3-context-keys/`. Remove it all with `sudo pacman -R i3-context-keys`.
+
+### As a command, from source
 
 ```sh
 git clone https://github.com/kargayerde/i3-context-keys.git
