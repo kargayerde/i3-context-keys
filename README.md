@@ -6,9 +6,11 @@ This is just a shell script. Run it as a standalone file, or install it as a reg
 
 ## Requirements
 
-- i3 on X11 (no Wayland)
+- X11 (no Wayland)
 - Bash 4.4+
 - `xdotool`, `xprop`, `ps`
+
+Made for i3 and only tested there. It should also work with other X11 window managers, using their own keybinds or a hotkey daemon like `sxhkd`. Only `i3:` actions need i3.
 
 ### Optional
 
