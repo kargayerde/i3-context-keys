@@ -25,3 +25,4 @@ test:
 	bash tests/context-keys.test.sh
 	bash tests/tmux.test.sh
 	bash tests/keys.test.sh
+	bash tests/apps.test.sh

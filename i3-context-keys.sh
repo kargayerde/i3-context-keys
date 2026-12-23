@@ -40,7 +40,8 @@ Usage: $PROG [OPTIONS] RULES...
 Runs the actions of the first rule that matches the focused window.
 
 Rules are MATCH:ACTION, separated by spaces:
-  MATCH    nvim  class=X  instance=X  title=X  cmd=X  proc=X  *
+  MATCH    nvim  *  class=X  instance=X  title=X  url=X  workspace=X  floating=yes
+           cmd=X  proc=X  args=X  cwd=X  mode=X (of Neovim)
            = takes a glob, ~ a regex; combine with & (and), | (or), ! (not)
   ACTION   ctrl-shift-v  type:TEXT  exec:COMMAND  i3:COMMAND  sleep:150ms  none
            chain with a comma
@@ -270,8 +271,8 @@ parse_term() {
   (( WORD_QUOTED )) && rule_error "a field name can't be quoted" "$start"
   [[ -n $WORD ]] || rule_error "missing field name before '$operator'" "$CURSOR"
   field=${WORD,,}
-  [[ $field == @(class|instance|title|cmd|proc) ]] \
-    || rule_error "unknown field '$WORD' (class, instance, title, cmd, proc)" "$start"
+  [[ $field == @(class|instance|title|url|workspace|floating|cmd|proc|args|cwd|mode) ]] \
+    || rule_error "unknown field '$WORD' (class, instance, title, url, workspace, floating, cmd, proc, args, cwd, mode)" "$start"
   (( ++CURSOR ))
   pattern_start=$CURSOR
   read_word '|&:'
@@ -282,6 +283,7 @@ parse_term() {
     [[ '' =~ $WORD ]]
     (( $? == 2 )) && rule_error "invalid regular expression '$WORD'" "$pattern_start"
   fi
+  [[ $field$operator$WORD == 'cwd=~'?(/*) ]] && WORD=$HOME${WORD#\~}
   join "$PART_SEP" "$negated" "$field" "$operator" "$WORD"
 }
 
@@ -610,6 +612,8 @@ xmodmap optional: keeps modifiers you hold from mixing with the keys sent
 xinput optional: presses modifiers you still hold again afterwards
 xset optional: keeps CapsLock from changing the keys sent
 flock optional: keeps quick presses from mixing
+jq optional: finds the focused tab in kitty and WezTerm
+ss optional: tells several zellij sessions apart
 notify-send optional: shows errors as notifications
 EOF
   return "$exit_code"
@@ -618,8 +622,9 @@ EOF
 # ---- Focused window ----
 
 CTX_WINDOW='' CTX_CLASS='' CTX_INSTANCE='' CTX_TITLE='' CTX_PID=''
-CTX_CHAIN=() CTX_CMDS=() CTX_NOTES=()
-CTX_TITLE_LOADED=0 CTX_PROGRAMS_LOADED=0
+CTX_DESKTOP='' CTX_WORKSPACE='' CTX_FLOATING=no
+CTX_CHAIN=() CTX_CMDS=() CTX_PIDS=() CTX_NOTES=()
+CTX_TITLE_LOADED=0 CTX_WORKSPACE_LOADED=0 CTX_PROGRAMS_LOADED=0
 
 load_context() {
   if [[ -n ${CONTEXT_KEYS_FAKE:-} ]]; then load_fake_context; return 0; fi
@@ -630,12 +635,41 @@ load_context() {
     CTX_NOTES+=("no focused window")
     return 0
   fi
-  properties=$(xprop -id "$CTX_WINDOW" -notype WM_CLASS _NET_WM_PID 2>/dev/null)
+  properties=$(xprop -id "$CTX_WINDOW" -notype WM_CLASS _NET_WM_PID _NET_WM_DESKTOP I3_FLOATING_WINDOW 2>/dev/null)
   if [[ $properties =~ WM_CLASS\ =\ \"(([^\"\\]|\\.)*)\",\ \"(([^\"\\]|\\.)*)\" ]]; then
     CTX_INSTANCE=${BASH_REMATCH[1]//\\\"/\"}
     CTX_CLASS=${BASH_REMATCH[3]//\\\"/\"}
   fi
   [[ $properties =~ _NET_WM_PID\ =\ ([0-9]+) ]] && CTX_PID=${BASH_REMATCH[1]}
+  [[ $properties =~ _NET_WM_DESKTOP\ =\ ([0-9]+) ]] && CTX_DESKTOP=${BASH_REMATCH[1]}
+  [[ $properties == *'I3_FLOATING_WINDOW = 1'* ]] && CTX_FLOATING=yes
+}
+
+load_workspace() {
+  local properties names index=0 desktop=$CTX_DESKTOP
+  (( CTX_WORKSPACE_LOADED )) && return 0
+  CTX_WORKSPACE_LOADED=1
+  # In the C locale xprop escapes every byte that isn't ASCII, whatever the locale of i3 is.
+  properties=$(LC_ALL=C xprop -root -notype _NET_CURRENT_DESKTOP _NET_DESKTOP_NAMES 2>/dev/null)
+  # 0xFFFFFFFF is a window on all workspaces.
+  if [[ -z $desktop || $desktop == 4294967295 ]]; then
+    [[ $properties =~ _NET_CURRENT_DESKTOP\ =\ ([0-9]+) ]] || return 0
+    desktop=${BASH_REMATCH[1]}
+  fi
+  names=${properties#*_NET_DESKTOP_NAMES = }
+  while [[ $names =~ ^\"(([^\"\\]|\\.)*)\"(,\ )?(.*)$ ]]; do
+    names=${BASH_REMATCH[4]}
+    if (( index == desktop )); then printf -v CTX_WORKSPACE '%b' "${BASH_REMATCH[1]}"; return 0; fi
+    (( ++index ))
+  done
+}
+
+# Browsers don't tell their address. Extensions can put it into the title, as for password managers.
+url_in_title() {
+  local url='https?://[^][:space:]"<>|]+'
+  load_title
+  REPLY=''
+  [[ $CTX_TITLE =~ $url ]] && REPLY=${BASH_REMATCH[0]}
 }
 
 load_title() {
@@ -651,6 +685,8 @@ load_fake_context() {
   CTX_INSTANCE=${CONTEXT_KEYS_FAKE_INSTANCE:-}
   CTX_TITLE=${CONTEXT_KEYS_FAKE_TITLE:-} CTX_TITLE_LOADED=1
   CTX_PID=${CONTEXT_KEYS_FAKE_PID:-}
+  CTX_WORKSPACE=${CONTEXT_KEYS_FAKE_WORKSPACE:-} CTX_WORKSPACE_LOADED=1
+  CTX_FLOATING=${CONTEXT_KEYS_FAKE_FLOATING:-no}
   opt_dry_run=1
   [[ -n $CTX_PID ]] && return 0
   read -ra CTX_CHAIN <<<"${CONTEXT_KEYS_FAKE_CHAIN:-}"
@@ -669,7 +705,7 @@ declare -A PROC_NAME=() PROC_TTY=() PROC_GROUP=() PROC_FOREGROUND_GROUP=() PROC_
 ALL_PROCESSES_LOADED=0
 
 # One entry per candidate terminal, its programs joined by ITEM_SEP
-CANDIDATE_CHAINS=() CANDIDATE_CMDS=()
+CANDIDATE_CHAINS=() CANDIDATE_CMDS=() CANDIDATE_PIDS=()
 
 # Reads only the processes below the given one, which is many times faster than ps.
 load_processes_below() {
@@ -795,13 +831,53 @@ find_child_ttys() {
   done
 }
 
-# Appends the program in front of a process's tty to FOUND_CHAIN and FOUND_CMDS, then whatever runs
-# inside it: a tmux pane, or a terminal of its own (sudo, script, nvim's :terminal).
+add_program() {
+  FOUND_CHAIN+=("$1") FOUND_CMDS+=("$1") FOUND_PIDS+=("$2")
+}
+
+is_shell() { [[ $1 == @(sh|dash|bash|zsh|ksh|fish) ]]; }
+
+shell_runs_script() {
+  local argument
+  local -a arguments=()
+  read_arguments "$1" || return 1
+  for argument in "${arguments[@]:1}"; do
+    [[ $argument == -[!-]*c* || $argument == -c || $argument != -* ]] && return 0
+  done
+  return 1
+}
+
+# Sets the caller's array arguments.
+read_arguments() {
+  arguments=()
+  { mapfile -d '' -t arguments <"/proc/$1/cmdline"; } 2>/dev/null
+  (( ${#arguments[@]} ))
+}
+
+# Programs that the one in front has started and that share the terminal with it, such as the editor
+# of git commit. A shell at its prompt has only helpers there.
+add_programs_in_group() {
+  local leader=$1 member name seen=$ITEM_SEP$2$ITEM_SEP
+  local -a members=()
+  is_shell "${PROC_NAME[$leader]}" && ! shell_runs_script "$leader" && return 0
+  read -ra members <<<"${GROUP_MEMBERS[${PROC_GROUP[$leader]}]}"
+  for member in "${members[@]}"; do
+    name=${PROC_NAME[$member]}
+    [[ $member != "$leader" && ${PROC_TTY[$member]} == "${PROC_TTY[$leader]}" ]] || continue
+    is_shell "$name" || [[ $seen == *"$ITEM_SEP$name$ITEM_SEP"* ]] && continue
+    seen+=$name$ITEM_SEP
+    add_program "$name" "$member"
+  done
+}
+
+# Appends the program in front of a process's tty to FOUND_CHAIN, FOUND_CMDS and FOUND_PIDS, then
+# whatever runs inside it: a tmux or zellij pane, or a terminal of its own (sudo, script, nvim's
+# :terminal).
 collect_programs() {
   local pid=$1 depth=$2 name=${3:-} leader own_window='' root
   local -a group_members=() roots=()
   if ! foreground_process "$pid"; then
-    if [[ -n $name ]]; then FOUND_CHAIN+=("$name") FOUND_CMDS+=("$name"); fi
+    [[ -n $name ]] && add_program "$name" "$pid"
     return 0
   fi
   leader=$REPLY
@@ -812,13 +888,24 @@ collect_programs() {
       load_processes_below "$TMUX_PANE_PID"
       collect_programs "$TMUX_PANE_PID" $(( depth + 1 )) "$TMUX_PANE_CMD"
     else
-      FOUND_CMDS+=(tmux)
+      FOUND_CMDS+=(tmux) FOUND_PIDS+=("$leader")
+    fi
+    return 0
+  fi
+
+  if [[ ${PROC_NAME[$leader]} == zellij ]]; then
+    FOUND_CHAIN+=(zellij)
+    if (( depth < 5 )) && find_zellij_pane "$leader"; then
+      collect_programs "$REPLY" $(( depth + 1 ))
+    else
+      FOUND_CMDS+=(zellij) FOUND_PIDS+=("$leader")
     fi
     return 0
   fi
 
   name=${name:-${PROC_NAME[$leader]}}
-  FOUND_CHAIN+=("$name") FOUND_CMDS+=("$name")
+  add_program "$name" "$leader"
+  add_programs_in_group "$leader" "$name"
   (( depth < 5 )) || return 0
   process_window_id "$pid" && own_window=$REPLY
   read -ra group_members <<<"${GROUP_MEMBERS[${PROC_GROUP[$leader]}]}"
@@ -839,6 +926,36 @@ keep_ttys_of_window() {
     process_window_id "$root" && (( REPLY == CTX_WINDOW )) && kept+=("$root")
   done
   (( ${#kept[@]} )) && TTY_ROOTS=("${kept[@]}")
+}
+
+# kitty and WezTerm know which of their tabs and splits is the active one.
+keep_tty_active_in_terminal() {
+  local root address pane='' variable=''
+  (( ${#TTY_ROOTS[@]} > 1 )) && is_installed jq || return 0
+  root=${TTY_ROOTS[0]}
+  if process_env "$root" KITTY_LISTEN_ON; then
+    address=$REPLY
+    pane=$(timeout 1 kitten @ --to "$address" ls 2>/dev/null | jq -r --argjson window "${CTX_WINDOW:-0}" '
+      .[] | select(.platform_window_id == $window)
+      | .tabs[] | select(.is_active) | .windows[] | select(.is_active) | .id' 2>/dev/null)
+    variable=KITTY_WINDOW_ID
+  elif process_env "$root" WEZTERM_UNIX_SOCKET; then
+    address=$REPLY
+    # The focused pane it reports is in the right tab, but can be an earlier split of it.
+    pane=$({
+      WEZTERM_UNIX_SOCKET=$address timeout 1 wezterm cli list-clients --format json
+      WEZTERM_UNIX_SOCKET=$address timeout 1 wezterm cli list --format json
+    } 2>/dev/null | jq -rs --argjson pid "$CTX_PID" '
+      . as [$clients, $panes]
+      | ($clients[] | select(.pid == $pid) | .focused_pane_id) as $focused
+      | ($panes[] | select(.pane_id == $focused) | .tab_id) as $tab
+      | $panes[] | select(.tab_id == $tab and .is_active) | .pane_id' 2>/dev/null)
+    variable=WEZTERM_PANE
+  fi
+  [[ $pane =~ ^[0-9]+$ ]] || return 0
+  for root in "${TTY_ROOTS[@]}"; do
+    if process_env "$root" "$variable" && [[ $REPLY == "$pane" ]]; then TTY_ROOTS=("$root"); return 0; fi
+  done
 }
 
 keep_ttys_focused_in_tmux() {
@@ -868,16 +985,18 @@ load_programs() {
 
   find_child_ttys "${PROC_TTY[$CTX_PID]}" "$CTX_PID"
   keep_ttys_of_window
+  keep_tty_active_in_terminal
   keep_ttys_focused_in_tmux
   roots=("${TTY_ROOTS[@]}")
   for root in "${roots[@]}"; do
-    FOUND_CHAIN=() FOUND_CMDS=()
+    FOUND_CHAIN=() FOUND_CMDS=() FOUND_PIDS=()
     collect_programs "$root" 0
     (( ${#FOUND_CHAIN[@]} )) || continue
     join "$ITEM_SEP" "${FOUND_CHAIN[@]}"
     CANDIDATE_CHAINS+=("$REPLY")
     join "$ITEM_SEP" "${FOUND_CMDS[@]}"
     CANDIDATE_CMDS+=("$REPLY")
+    CANDIDATE_PIDS+=("${FOUND_PIDS[*]}")
   done
   if (( ${#CANDIDATE_CHAINS[@]} > 1 )); then
     CTX_NOTES+=("${#CANDIDATE_CHAINS[@]} terminals could be the focused one (tabs of one window): a rule must match all of them")
@@ -889,6 +1008,7 @@ use_candidate() {
   [[ -n ${CANDIDATE_CHAINS[$1]+x} ]] || return 0
   split CTX_CHAIN "$ITEM_SEP" "${CANDIDATE_CHAINS[$1]}"
   split CTX_CMDS "$ITEM_SEP" "${CANDIDATE_CMDS[$1]}"
+  read -ra CTX_PIDS <<<"${CANDIDATE_PIDS[$1]}"
 }
 
 # Empty when the candidates disagree.
@@ -911,7 +1031,7 @@ query_tmux_client() {
   is_installed tmux || return 1
   tty=/dev/${PROC_TTY[$pid]}
 
-  { mapfile -d '' -t arguments <"/proc/$pid/cmdline"; } 2>/dev/null || return 1
+  read_arguments "$pid" || return 1
   for (( index = 1; index < ${#arguments[@]}; index++ )); do
     case ${arguments[index]} in
       -L|-S)
@@ -944,6 +1064,102 @@ query_tmux_client() {
     tmux "${socket_option[@]}" list-clients -F "$format" 2>/dev/null
   )
   return 1
+}
+
+# Sets REPLY to the first process in the focused pane of a zellij client.
+find_zellij_pane() {
+  local client=$1 server session='' line pane='' process
+  local -a servers=() panes=() processes=()
+  is_installed zellij || return 1
+  find_zellij_servers "$client"
+  (( ${#servers[@]} == 1 )) || return 1
+  server=${servers[0]}
+  load_processes_below "$server"
+  read -ra processes <<<"${PROC_CHILDREN[$server]-}"
+  for process in "${processes[@]}"; do
+    process_env "$process" ZELLIJ_SESSION_NAME && session=$REPLY && break
+  done
+  [[ -n $session ]] || return 1
+
+  # CLIENT_ID PANE COMMAND, below a heading
+  while read -r _ line _; do
+    [[ $line == @(terminal|plugin)_+([0-9]) && " ${panes[*]} " != *" $line "* ]] && panes+=("$line")
+  done < <(timeout 1 zellij --session "$session" action list-clients 2>/dev/null)
+  # Several clients can look at different panes, and nothing tells which client is which.
+  (( ${#panes[@]} == 1 )) && [[ ${panes[0]} == terminal_* ]] || return 1
+  pane=${panes[0]#terminal_}
+  for process in "${processes[@]}"; do
+    if process_env "$process" ZELLIJ_PANE_ID && [[ $REPLY == "$pane" ]]; then REPLY=$process; return 0; fi
+  done
+  return 1
+}
+
+# Sets the caller's array servers to the server that a client is connected to, or else to all of them.
+find_zellij_servers() {
+  local client=$1 sockets='' line peer process
+  servers=()
+  is_installed ss && sockets=$(ss -xpH 2>/dev/null)
+  while read -r line; do
+    [[ $line == *"pid=$client,"* && $line =~ \*\ +([0-9]+)\ +users: ]] || continue
+    peer=${BASH_REMATCH[1]}
+    if [[ $sockets =~ [[:space:]]$peer\ +\*\ [^$'\n']*\"zellij\",pid=([0-9]+), && ${BASH_REMATCH[1]} != "$client" ]]; then
+      servers=("${BASH_REMATCH[1]}")
+      return 0
+    fi
+  done <<<"$sockets"
+  while read -r process; do
+    [[ -n $process ]] && servers+=("$process")
+  done < <(ps -u "$UID" -o pid=,args= 2>/dev/null | awk '$2 ~ /(^|\/)zellij$/ && $3 == "--server" { print $1 }')
+}
+
+command_lines() {
+  local pid
+  local -a arguments
+  REPLIES=()
+  for pid in "${CTX_PIDS[@]}"; do
+    read_arguments "$pid" && REPLIES+=("${arguments[*]}")
+  done
+}
+
+working_directory() {
+  REPLY=''
+  (( ${#CTX_PIDS[@]} )) && REPLY=$(readlink "/proc/${CTX_PIDS[-1]}/cwd" 2>/dev/null)
+}
+
+declare -A NVIM_MODE_NAMES=([n]=normal [i]=insert [v]=visual [V]=visual [$'\x16']=visual [s]=select [S]=select
+  [$'\x13']=select [R]=replace [c]=command [t]=terminal [r]=prompt)
+declare -A NVIM_MODES=()
+
+nvim_mode() {
+  local pid
+  REPLY=''
+  for pid in "${CTX_PIDS[@]}"; do
+    [[ ${PROC_NAME[$pid]-} == nvim ]] || continue
+    [[ -n ${NVIM_MODES[$pid]+x} ]] || query_nvim_mode "$pid"
+    REPLY=${NVIM_MODES[$pid]}
+    return 0
+  done
+}
+
+# Neovim listens on a socket named after its process. The one on the terminal may only be the
+# interface, with the editor in a child process.
+query_nvim_mode() {
+  local pid=$1 server socket directory mode
+  local -a children=()
+  NVIM_MODES[$pid]=''
+  is_installed nvim || return 0
+  directory=${XDG_RUNTIME_DIR:-}
+  process_env "$pid" XDG_RUNTIME_DIR && directory=$REPLY
+  read -ra children <<<"${PROC_CHILDREN[$pid]-}"
+  for server in "$pid" "${children[@]}"; do
+    for socket in "$directory/nvim.$server".* "${TMPDIR:-/tmp}/nvim."*/*/"nvim.$server".*; do
+      [[ -S $socket ]] || continue
+      # Neovim doesn't answer while it waits for the rest of a command.
+      mode=$(timeout 0.3 nvim --server "$socket" --remote-expr 'mode()' 2>/dev/null) || continue
+      NVIM_MODES[$pid]=${NVIM_MODE_NAMES[${mode:0:1}]-}
+      return 0
+    done
+  done
 }
 
 # ---- Matching ----
@@ -999,6 +1215,12 @@ field_matches() {
     class)    any_value_matches "$operator" "$pattern" "$CTX_CLASS" ;;
     instance) any_value_matches "$operator" "$pattern" "$CTX_INSTANCE" ;;
     title)    load_title; any_value_matches "$operator" "$pattern" "$CTX_TITLE" ;;
+    url)      url_in_title; any_value_matches "$operator" "$pattern" "$REPLY" ;;
+    workspace) load_workspace; any_value_matches "$operator" "$pattern" "$CTX_WORKSPACE" ;;
+    floating) any_value_matches "$operator" "$pattern" "$CTX_FLOATING" ;;
+    args)     load_programs; command_lines; any_value_matches "$operator" "$pattern" "${REPLIES[@]}" ;;
+    cwd)      load_programs; working_directory; any_value_matches "$operator" "$pattern" "$REPLY" ;;
+    mode)     load_programs; nvim_mode; any_value_matches "$operator" "$pattern" "$REPLY" ;;
     cmd)      load_programs; any_value_matches "$operator" "$pattern" "${CTX_CMDS[@]}" ;;
     proc)     load_programs; any_value_matches "$operator" "$pattern" "${CTX_CHAIN[@]}" ;;
     any)
@@ -1136,6 +1358,18 @@ print_context() {
   printf 'pid:       %s\n' "${CTX_PID:--}"
   printf 'proc:      %s\n' "${chains:--}"
   printf 'cmd:       %s\n' "${cmds:--}"
+  use_candidate 0
+  command_lines
+  for REPLY in "${REPLIES[@]}"; do printf 'args:      %s\n' "$REPLY"; done
+  working_directory
+  [[ -n $REPLY ]] && printf 'cwd:       %s\n' "$REPLY"
+  nvim_mode
+  [[ -n $REPLY ]] && printf 'mode:      %s\n' "$REPLY"
+  url_in_title
+  [[ -n $REPLY ]] && printf 'url:       %s\n' "$REPLY"
+  load_workspace
+  printf 'workspace: %s\n' "$CTX_WORKSPACE"
+  printf 'floating:  %s\n' "$CTX_FLOATING"
   for note in "${CTX_NOTES[@]}"; do printf 'note:      %s\n' "$note"; done
 }
 
@@ -1256,6 +1490,9 @@ run_command() (
   load_title
   export CONTEXT_KEYS_WINDOW=$CTX_WINDOW CONTEXT_KEYS_CLASS=$CTX_CLASS CONTEXT_KEYS_INSTANCE=$CTX_INSTANCE
   export CONTEXT_KEYS_TITLE=$CTX_TITLE CONTEXT_KEYS_CMD=$2
+  load_programs
+  working_directory
+  export CONTEXT_KEYS_CWD=$REPLY
   exec bash -c "$1" </dev/null
 )
 

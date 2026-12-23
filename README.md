@@ -1,6 +1,6 @@
 # i3-context-keys
 
-One i3 keybind that does different things depending on the focused window, or on the program running in its terminal. It sees through tmux too.
+One i3 keybind that does different things depending on the focused window, or on the program running in its terminal. It sees through tmux and zellij too.
 
 This is just a shell script. Run it as a standalone file, or install it as a regular command.
 
@@ -18,6 +18,8 @@ Made for i3 and only tested there. It should also work with other X11 window man
 |---|---|
 | `xmodmap`, `xinput`, `xset` | keeping held modifiers and CapsLock out of the keys sent |
 | `flock` | keeping quick presses from mixing |
+| `jq` | finding the active tab in kitty and WezTerm |
+| `ss` | telling several zellij sessions apart |
 | `notify-send` | error popups |
 
 Once you have the script, `i3-context-keys --check-deps` shows what is missing.
@@ -125,14 +127,30 @@ A rule is `MATCH:ACTION`.
 |---|---|
 | `nvim` | window class, window instance or terminal program |
 | `class=` `instance=` `title=` | that window property only |
+| `workspace=` | name of the workspace |
+| `floating=yes` | floating window (i3 only) |
+| `url=` | address in the browser, [needs an extension](#browser-address) |
 | `cmd=` | program running in the terminal |
-| `proc=` | same, but also matches tmux itself |
+| `proc=` | same, but also matches tmux and zellij themselves |
+| `args=` | its whole command line |
+| `cwd=` | the folder it runs in |
+| `mode=` | Neovim's mode: `normal`, `insert`, `visual`, `select`, `replace`, `command`, `terminal` |
 | `@browser` | a group |
 | `*` | anything |
 
 - Combine with `&` (and), `|` (or), `!` (not).
 - `=` takes a glob, `~` a regex: `title~"pull request"`.
 - Upper and lower case don't matter.
+
+For example, paste properly in Neovim's insert mode, and do nothing on production servers:
+
+```
+paste =
+  nvim&mode=insert:ctrl-r,+
+  ssh&args~prod:none
+  nvim:p
+  *:ctrl-v
+```
 
 ### Actions
 
@@ -146,6 +164,19 @@ A rule is `MATCH:ACTION`.
 | `none` | do nothing |
 
 Chain them with commas: `nvim:Escape,type:":w",Return`
+
+### Terminals
+
+tmux and zellij work out of the box. In kitty and WezTerm the script can also tell which tab or split is active, if `jq` is installed. For kitty, turn on remote control in `kitty.conf`:
+
+```
+allow_remote_control socket-only
+listen_on unix:@kitty
+```
+
+### Browser address
+
+Browsers don't tell other programs which page is open. Install an extension that adds the address to the window title, such as [URL in title](https://chromewebstore.google.com/detail/url-in-title/ignpacbgnbnkaiooknalneoeladjnfgb) for Chrome or [Add URL to Window Title](https://addons.mozilla.org/firefox/addon/add-url-to-window-title) for Firefox. Then use `url~github.com`. Quote full addresses: `url="https://github.com/*"`.
 
 ### Finding names
 
@@ -162,7 +193,7 @@ See `i3-context-keys --help` for all options and `man i3-context-keys` for the f
 
 - A rule can't send the key it is bound to.
 - Over SSH it only sees `ssh`.
-- If one window has several terminal tabs or splits, it may not know which one is focused. Then only rules that match all of them apply. Running tmux 3.2+ with `focus-events on` in them fixes this.
+- If one window has several terminal tabs or splits, it may not know which one is focused. Then only rules that match all of them apply. kitty and WezTerm can be [asked](#terminals), and in other terminals running tmux 3.2+ with `focus-events on` in them helps.
 - Modifiers pressed while text is being typed mix with it.
 
 ## Tests
@@ -171,7 +202,7 @@ See `i3-context-keys --help` for all options and `man i3-context-keys` for the f
 make test
 ```
 
-The key tests need `Xvfb`, a C compiler and the libXi and libXtst headers. Without them they are skipped.
+The key tests need `Xvfb`, a C compiler and the libXi and libXtst headers. The app tests use whichever of Neovim, git, zellij, kitty and WezTerm you have. The rest is skipped.
 
 ## License
 

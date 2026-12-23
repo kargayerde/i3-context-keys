@@ -79,11 +79,29 @@ Instance of the window (WM_CLASS), such as web.whatsapp.com.
 \fBtitle\fR
 Title of the window.
 .TP
+\fBurl\fR
+First http or https address in the title. Browsers only put it there with an extension.
+.TP
+\fBworkspace\fR
+Name of the workspace that the window is on, or of the current one if no window is focused.
+.TP
+\fBfloating\fR
+\fByes\fR or \fBno\fR. Only i3 tells.
+.TP
 \fBcmd\fR
-Program in the foreground of the terminal, also inside tmux: nvim, htop, zsh.
+Program in the foreground of the terminal, also inside tmux and zellij: nvim, htop, zsh. If it has started another one there, both match: git and nvim during git commit.
 .TP
 \fBproc\fR
 Any program on the way there: tmux as well as nvim.
+.TP
+\fBargs\fR
+Command line of the program, with its arguments separated by spaces.
+.TP
+\fBcwd\fR
+Folder that the innermost program runs in. A leading \(ti/ is the home folder.
+.TP
+\fBmode\fR
+Mode of Neovim: normal, insert, visual, select, replace, command, terminal or prompt. Empty for other programs, and while Neovim waits for the rest of a command.
 .PP
 The operator \fB=\fR compares the whole value with a glob (*, ?, [...], @(a|b)). The operator \fB\(ti\fR finds an extended regular expression anywhere in the value.
 .PP
@@ -143,7 +161,7 @@ A group can use everything a match can, with spaces around & and |. Each indente
 .SH SEVERAL TABS IN ONE WINDOW
 X doesn\(aqt tell which tab or split of a terminal is focused. It is known if the tab runs tmux with \fBfocus\-events on\fR. Otherwise a rule matches only if it holds for every tab. Separate windows of one terminal process are told apart if the terminal sets WINDOWID. The title is never used to guess.
 .SH ENVIRONMENT
-Commands run by \fBexec:\fR get CONTEXT_KEYS_WINDOW, CONTEXT_KEYS_CLASS, CONTEXT_KEYS_INSTANCE, CONTEXT_KEYS_TITLE and CONTEXT_KEYS_CMD.
+Commands run by \fBexec:\fR get CONTEXT_KEYS_WINDOW, CONTEXT_KEYS_CLASS, CONTEXT_KEYS_INSTANCE, CONTEXT_KEYS_TITLE, CONTEXT_KEYS_CMD and CONTEXT_KEYS_CWD.
 .SH FILES
 The first one that exists is used, unless \fB\-\-config\fR names another.
 .TP
