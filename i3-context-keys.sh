@@ -1412,8 +1412,9 @@ find_modifier_keycodes() {
 find_keyboards() {
   local line
   while read -r line; do
-    # The XTEST keyboard is xdotool's own.
-    [[ $line == *XTEST* ]] && continue
+    # The XTEST keyboard is xdotool's own. A mouse holds modifiers only for the key its button sends,
+    # and if it fails to report their release, pressing them again would leave them stuck.
+    [[ $line == *XTEST* || ${line,,} == *mouse* ]] && continue
     [[ $line =~ id=([0-9]+)[[:space:]]+\[slave\ +keyboard ]] && KEYBOARD_IDS+=("${BASH_REMATCH[1]}")
   done < <(xinput list --short 2>/dev/null)
 }

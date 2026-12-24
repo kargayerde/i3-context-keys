@@ -42,6 +42,13 @@ pids+=($!)
 read -r display <"$work/display"
 export DISPLAY=:$display
 
+mkdir "$work/as-mouse"
+cat >"$work/as-mouse/xinput" <<EOF
+#!/bin/sh
+'$(command -v xinput)' "\$@" | sed 's/Xvfb keyboard/Xvfb Gaming Mouse/'
+EOF
+chmod +x "$work/as-mouse/xinput"
+
 cat >"$work/i3.conf" <<EOF
 # i3 config file (v4)
 font pango:monospace 8
@@ -53,6 +60,7 @@ bindsym --release F7 \$run '*:type:Hi,Return'"
 bindcode --release Mod1+Shift+87 \$run '*:ctrl-Tab'"
 bindcode --release Mod2+Mod1+Shift+87 \$run '*:ctrl-Tab'"
 bindcode --release Mod1+Shift+89 \$run '*:ctrl-b,sleep:50ms,n'"
+bindcode --release Mod1+Shift+83 exec --no-startup-id "PATH='$work/as-mouse':\$PATH bash '$context_keys' --no-notify '*:ctrl-Tab'"
 bindsym --release Mod4+F10 \$run '*:type:hi,Return'"
 bindsym --release Mod4+F11 \$run --keep-modifiers '*:c'"
 bindsym --release F12 \$run 'class=*:x *:y'"
@@ -80,7 +88,7 @@ received_keys() {
 }
 
 declare -A KEYCODES=([super]=133 [shift]=50 [alt]=64 [ctrl]=37 [right_ctrl]=105 [caps]=66 [num]=77
-  [a]=38 [f7]=73 [f9]=75 [f10]=76 [f11]=95 [f12]=96 [mouse_1]=87 [mouse_3]=89)
+  [a]=38 [f7]=73 [f9]=75 [f10]=76 [f11]=95 [f12]=96 [mouse_1]=87 [mouse_3]=89 [mouse_4]=83)
 keyboard=$(xinput list --short | grep 'slave  keyboard' | grep -v XTEST | sed 's/.*id=\([0-9]*\).*/\1/' | head -1)
 
 # press STEP... — +key, -key or milliseconds
@@ -139,6 +147,7 @@ sends "modifiers let go first"     '0x4:Tab'                +alt +shift +mouse_1
 sends "key let go first"           '0x4:Tab'                +alt +shift +mouse_1 5 -mouse_1 -shift -alt
 sends "twice"                      '0x4:Tab 0x4:Tab'        +alt +shift +mouse_1 -shift -alt -mouse_1 150 +alt +shift +mouse_1 -shift -alt -mouse_1
 sends "several keys"               '0x4:b 0x0:n'            +alt +shift +mouse_3 5 -mouse_3 40 -shift -alt
+sends "modifiers never let go"     '0x4:Tab 0x0:a'          +alt +shift +mouse_4 5 -mouse_4 400 +a -a
 
 echo "locks"
 press +num -num
